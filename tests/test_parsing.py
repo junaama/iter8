@@ -78,6 +78,48 @@ def test_claude_active_session_missing(tmp_path, monkeypatch):
     assert claude_harness.active_session("/no/repo") is None
 
 
+def test_parse_codex_real_shapes(tmp_path):
+    """Modern Codex rollout: payload-wrapped, input_text blocks, user_message
+    events, injected AGENTS.md/environment_context noise, and dup logging."""
+    f = tmp_path / "rollout-real.jsonl"
+
+    def ri_user(text):
+        return {
+            "type": "response_item",
+            "payload": {
+                "type": "message",
+                "role": "user",
+                "content": [{"type": "input_text", "text": text}],
+            },
+        }
+
+    _write_jsonl(
+        f,
+        [
+            {"type": "session_meta", "payload": {"id": "x"}},
+            ri_user("# AGENTS.md instructions for /x\n<INSTRUCTIONS>…"),  # noise
+            ri_user("<environment_context><cwd>/x</cwd></environment_context>"),  # noise
+            {
+                "type": "event_msg",
+                "timestamp": "2026-02-06T22:00:00Z",
+                "payload": {"type": "user_message", "message": "create the thing\n"},
+            },
+            ri_user("create the thing"),  # same prompt via the other source -> dedup
+            ri_user("second ask"),
+            {"type": "response_item", "payload": {"type": "function_call", "name": "shell"}},
+            {"type": "response_item", "payload": {"type": "web_search_call"}},
+        ],
+    )
+
+    row = codex_harness.parse_session(f, cwd_filter=None)
+    assert row is not None
+    assert row.first_prompt == "create the thing"
+    assert row.all_prompts == ("create the thing", "second ask")
+    assert row.turn_count == 2  # boilerplate skipped, duplicate counted once
+    tools = dict(row.tool_calls)
+    assert tools == {"shell": 1, "web_search": 1}
+
+
 def test_parse_codex_skips_internal_blocks(tmp_path):
     f = tmp_path / "rollout-1.jsonl"
     _write_jsonl(

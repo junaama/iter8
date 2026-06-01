@@ -19,6 +19,17 @@ from .models import ActiveSession, SessionRow
 
 HARNESS = "codex"
 
+# Blocks Codex injects into the user turn stream that are not real prompts.
+_INJECTED_PREFIXES = (
+    "<environment_context>",
+    "<user_instructions>",
+    "# AGENTS.md instructions",
+)
+
+
+def _is_injected(text: str) -> bool:
+    return text.lstrip().startswith(_INJECTED_PREFIXES)
+
 
 def parse_session(path: Path, cwd_filter: str | None) -> SessionRow | None:
     """Parse one Codex rollout file. If cwd_filter is set, drop non-matches."""
@@ -29,6 +40,7 @@ def parse_session(path: Path, cwd_filter: str | None) -> SessionRow | None:
     first_prompt: str | None = None
     all_prompts: list[str] = []
     tool_calls: dict[str, int] = {}
+    seen_prompts: set[str] = set()
 
     for raw in safe_load_jsonl(path):
         evt = raw
@@ -69,30 +81,36 @@ def parse_session(path: Path, cwd_filter: str | None) -> SessionRow | None:
         evt_type = evt.get("type") or evt.get("role")
         role = evt.get("role")
 
-        is_user_message = evt_type in ("user", "user_message", "prompt") or (
+        # User turns arrive in two shapes across Codex versions:
+        #   - event_msg → {"type": "user_message", "message": "..."}  (cleanest)
+        #   - response_item → {"type": "message", "role": "user",
+        #                       "content": [{"type": "input_text", ...}]}
+        # The response_item stream is interleaved with injected AGENTS.md /
+        # environment_context / user_instructions blocks; the same real prompt
+        # is often logged by both sources, so dedupe on the extracted text.
+        is_user_turn = evt_type in ("user", "user_message", "prompt") or (
             evt_type == "message" and role == "user"
         )
-        if is_user_message:
+        if is_user_turn:
             text = extract_text(
-                evt.get("content")
+                evt.get("message")
+                or evt.get("content")
                 or evt.get("text")
                 or evt.get("prompt")
                 or evt.get("input")
             )
-            # Codex injects environment_context / user_instructions blocks that
-            # are not real user turns.
-            if text and (
-                text.startswith("<environment_context>")
-                or text.startswith("<user_instructions>")
-            ):
-                continue
+            if text and _is_injected(text):
+                continue  # boilerplate, not a real user turn
+            if text and text in seen_prompts:
+                continue  # already counted from the other source
             turn_count += 1
             if text:
+                seen_prompts.add(text)
                 all_prompts.append(text)
                 if first_prompt is None:
                     first_prompt = text
 
-        if evt_type in ("tool_use", "function_call"):
+        if evt_type in ("tool_use", "function_call", "custom_tool_call"):
             name = (
                 evt.get("name")
                 or (evt.get("tool") or {}).get("name")
@@ -100,6 +118,8 @@ def parse_session(path: Path, cwd_filter: str | None) -> SessionRow | None:
                 or "unknown"
             )
             tool_calls[name] = tool_calls.get(name, 0) + 1
+        elif evt_type == "web_search_call":
+            tool_calls["web_search"] = tool_calls.get("web_search", 0) + 1
 
         if evt.get("is_subagent") or evt_type == "subagent_spawned":
             subagent_count += 1

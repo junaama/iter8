@@ -59,8 +59,11 @@ def extract_text(content: Any) -> str | None:
             if isinstance(block, str):
                 parts.append(block)
             elif isinstance(block, dict):
-                if block.get("type") == "text" and block.get("text"):
-                    parts.append(block["text"])
+                # Covers Claude `text` and Codex/Responses `input_text` /
+                # `output_text` blocks — anything carrying a `text` string.
+                text = block.get("text")
+                if isinstance(text, str) and text:
+                    parts.append(text)
                 elif isinstance(block.get("content"), str):
                     parts.append(block["content"])
         return "\n".join(parts).strip() or None
