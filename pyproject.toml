@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "iter8"
+version = "0.1.0"
+description = "Aggregate coding-agent sessions and forge better prompts from past evidence"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "openai>=1.0",
+]
+
+[project.optional-dependencies]
+anthropic = ["anthropic>=0.39"]
+dev = ["pytest>=8", "pytest-cov"]
+
+[project.scripts]
+iter8 = "iter8.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["iter8*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

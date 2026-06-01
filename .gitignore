@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+
+# Test / coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# iter8 corpus (regenerable; may contain prompt text)
+*.db
+.iter8/
+
+# Env / secrets
+.env
